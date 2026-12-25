@@ -32,7 +32,8 @@ export function viewForSupplier(items: any[], filter: string): any[] {
     const lots = lotsForView(item, filter);
     const quantity = sumOf(lots, 'quantity');
     const reserved = sumOf(lots, 'reserved');
-    if (quantity > 0 || reserved > 0) out.push({ ...item, quantityInStock: quantity, quantityReserved: reserved });
+    // below zero counts too: the filtered lists must add up to the whole list
+    if (quantity !== 0 || reserved > 0) out.push({ ...item, quantityInStock: quantity, quantityReserved: reserved });
   });
   return out;
 }
