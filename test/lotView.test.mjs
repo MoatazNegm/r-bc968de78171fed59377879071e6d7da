@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   NO_SUPPLIER, lotsOf, lotsForView, viewForSupplier, matchesSearch, orderItemLots, supplierStock, partLots, partShare, partReceived, partConsumed, partInView, lineBelongsTo, intakeView,
-  showOpeningFallback, openingLineFor, isolate, SHOWN_LABELS, numberForms, qtyForms, amountForms, matchesShown,
+  showOpeningFallback, openingLineFor, isolate, round3, SHOWN_LABELS, numberForms, qtyForms, amountForms, matchesShown,
 } from '../utils/lotView.ts';
 
 let count = 0;
@@ -305,6 +305,66 @@ scenario('missing or odd part fields never crash', () => {
     orderItemLots(trade(part), 0, 2);
     lineBelongsTo(trade(part), 's1', 2);
   }
+});
+
+const shown = (list, filter) => viewForSupplier(list, filter).map(i => [i.sku, i.quantityInStock, i.quantityReserved]);
+const stockLot = (supplierId, quantity, reserved = 0) => ({ supplierId, supplierName: supplierId || '', quantity, reserved });
+
+scenario('below zero: a row without lots is listed under "No supplier recorded", value kept, input untouched', () => {
+  const list = [{ sku: 'NEG', quantityInStock: -3 }, { sku: 'TXT', quantityInStock: '-2.5' }];
+  const before = JSON.stringify(list);
+  assert.deepEqual(shown(list, NO_SUPPLIER), [['NEG', -3, 0], ['TXT', -2.5, 0]]);
+  assert.deepEqual(shown(list, 's1'), []);
+  assert.equal(viewForSupplier(list, ''), list);
+  assert.equal(JSON.stringify(list), before);
+});
+
+scenario('below zero: a negative lot under a named supplier, with and without reserved units', () => {
+  const list = [
+    { sku: 'MIX', supplierLots: [stockLot('s1', -4), stockLot('s2', 10)] },
+    { sku: 'RSV', supplierLots: [stockLot('s1', -2, 1)] },
+    { sku: 'NET', supplierLots: [stockLot('s1', 2), stockLot('s1', -5)] },
+    { sku: 'MIN', supplierLots: [stockLot('s1', -0.001)] },
+  ];
+  assert.deepEqual(shown(list, 's1'), [['MIX', -4, 0], ['RSV', -2, 1], ['NET', -3, 0], ['MIN', -0.001, 0]]);
+  assert.deepEqual(shown(list, 's2'), [['MIX', 10, 0]]);
+  assert.deepEqual(shown(list, NO_SUPPLIER), []);
+});
+
+scenario('zero: a row holding no units stays left out', () => {
+  const list = [
+    { sku: 'Z1', quantityInStock: 0 }, { sku: 'Z2', quantityInStock: -0 }, { sku: 'Z3', quantityInStock: -0.0004 },
+    { sku: 'Z4', supplierLots: [stockLot('s1', 0, 0)] }, { sku: 'Z5', supplierLots: [] },
+    { sku: 'Z6', supplierLots: [stockLot('s1', 0, -1)] }, { sku: 'Z7', quantityInStock: 'many' },
+  ];
+  assert.deepEqual(shown(list, 's1'), []);
+  assert.deepEqual(shown(list, NO_SUPPLIER), []);
+});
+
+scenario('zero: lots that cancel out are left out unless units are reserved', () => {
+  const list = [
+    { sku: 'CAN', supplierLots: [stockLot('s1', 3), stockLot('s1', -3)] },
+    { sku: 'DEC', supplierLots: [stockLot('s1', 0.1), stockLot('s1', 0.2), stockLot('s1', -0.3)] },
+    { sku: 'BOTH', supplierLots: [stockLot('s1', 3, 2), stockLot('s1', -3, -2)] },
+    { sku: 'KEEP', supplierLots: [stockLot('s1', 3, 2), stockLot('s1', -3)] },
+    { sku: 'SPLIT', supplierLots: [stockLot('s1', 5), stockLot('s2', -5)] },
+  ];
+  assert.deepEqual(shown(list, 's1'), [['KEEP', 0, 2], ['SPLIT', 5, 0]]);
+  assert.deepEqual(shown(list, 's2'), [['SPLIT', -5, 0]]);
+});
+
+scenario('the per-filter sums add up to the unfiltered total', () => {
+  const list = [
+    { sku: 'A', quantityInStock: -3 },
+    { sku: 'B', quantityInStock: 5 },
+    { sku: 'C', quantityInStock: 6, supplierLots: [stockLot('s1', -4), stockLot('s2', 10)] },
+    { sku: 'D', quantityInStock: -1.3, supplierLots: [stockLot('s1', -1.1), stockLot(null, -0.2)] },
+    { sku: 'E', quantityInStock: 0, supplierLots: [stockLot('s1', 7), stockLot('s2', -7)] },
+  ];
+  const total = (rows) => round3(rows.reduce((n, r) => n + r.quantityInStock, 0));
+  const perFilter = ['s1', 's2', NO_SUPPLIER].map(f => total(viewForSupplier(list, f)));
+  assert.deepEqual(perFilter, [1.9, 3, 1.8]);
+  assert.equal(round3(perFilter.reduce((a, b) => a + b, 0)), total(list));
 });
 
 console.log(count + ' scenarios passed');
